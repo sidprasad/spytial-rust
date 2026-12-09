@@ -11,8 +11,8 @@ struct RBTree {
 #[derive(Debug, Serialize, SpytialDecorators)]
 #[attribute(field = "key")]
 #[attribute(field = "color")]
-#[orientation(selector="{x, y : RBNode | x->y in left}", directions=["left", "below"])]
-#[orientation(selector="{x, y : RBNode | x->y in right}", directions=["right", "below"])]
+#[orientation(selector="{x, y : RBNode | y in x.left.value}", directions=["left", "below"])]
+#[orientation(selector="{x, y : RBNode | y in x.right.value}", directions=["right", "below"])]
 #[hide_atom(selector = "Color + u32 + None")]
 #[atom_style(
     selector = "{x : RBNode | @:(x.color) = \"Red\"}",

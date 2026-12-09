@@ -70,8 +70,8 @@ down-and-left, nodes are colored by a field, and the empty leaves are
 hidden:
 
 ```rust
-#[orientation(selector = "{x, y : Node | x->y in left}",  directions = ["left",  "below"])]
-#[orientation(selector = "{x, y : Node | x->y in right}", directions = ["right", "below"])]
+#[orientation(selector = "{x, y : Node | y in x.left.value}",  directions = ["left",  "below"])]
+#[orientation(selector = "{x, y : Node | y in x.right.value}", directions = ["right", "below"])]
 ```
 
 Decorators are registered at link time and collected across nested types, so

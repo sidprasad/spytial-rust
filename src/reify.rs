@@ -18,10 +18,7 @@
 //! representable in the exported form and are out of scope; sharing/aliasing is
 //! not preserved (export duplicates it), which is invisible to `==`/`{:?}`.
 //!
-//! Nested `Option` round-trips faithfully: `export` unwraps `Some(x)` (so the
-//! common case stays a single clean atom) but inserts a `Some` wrapper atom when
-//! the inner is a `None`/`Some`, so `Some(None)` is distinct from `None` and any
-//! nesting depth is recoverable.
+//! Each `Some` contributes a wrapper and a `value` relation to its child.
 //!
 //! # Self-describing reconstruction
 //!
@@ -469,14 +466,14 @@ impl<'i, 'a, 'de> Deserializer<'de> for NodeDeserializer<'i, 'a> {
         match a.r#type.as_str() {
             // The `None` value atom.
             "None" => visitor.visit_none(),
-            // `Some` wrapper — export inserts it only to keep an inner
-            // `None`/`Some` distinct; descend through its `value` relation.
+            // An explicit Some constructor.
             "Some" => {
                 let inner = self.index.single_target(self.atom_id, "value")?;
                 visitor.visit_some(self.child(inner))
             }
-            // Unwrapped `Some(x)`: the atom *is* `x`.
-            _ => visitor.visit_some(self),
+            kind => Err(ReifyError::msg(format!(
+                "expected an option atom, found {kind}"
+            ))),
         }
     }
 
