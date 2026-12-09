@@ -229,18 +229,25 @@ impl<'a> Index<'a> {
     }
 
     /// (field name, value atom id) pairs for a struct's field relations.
-    fn struct_fields(&self, src: &str) -> Vec<(&'a str, &'a str)> {
-        let mut v = Vec::new();
-        if let Some(m) = self.out.get(src) {
-            for (name, tuples) in m {
-                if let Some(t) = tuples.first() {
-                    if let Some(target) = t.atoms.get(1) {
-                        v.push((*name, target.as_str()));
-                    }
-                }
-            }
-        }
-        v
+    fn struct_fields(&self, src: &str, declared: &[&str]) -> Vec<(&'a str, &'a str)> {
+        let Some(out) = self.out.get(src) else {
+            return Vec::new();
+        };
+        let mut remaining: HashMap<_, _> = out
+            .iter()
+            .filter_map(|(&name, tuples)| Some((name, tuples.first()?.atoms.get(1)?.as_str())))
+            .collect();
+        // Serde's adjacently tagged enum reader declares the tag before the
+        // content. Sending it first lets the reader deserialize the payload
+        // directly, including types its generic buffer cannot hold (i128/u128).
+        let mut fields = Vec::with_capacity(remaining.len());
+        fields.extend(
+            declared
+                .iter()
+                .filter_map(|name| remaining.remove_entry(*name)),
+        );
+        fields.extend(remaining);
+        fields
     }
 }
 
@@ -495,10 +502,10 @@ impl<'i, 'a, 'de> Deserializer<'de> for NodeDeserializer<'i, 'a> {
     fn deserialize_struct<V: Visitor<'de>>(
         self,
         _name: &'static str,
-        _fields: &'static [&'static str],
+        declared: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, ReifyError> {
-        let fields = self.index.struct_fields(self.atom_id);
+        let fields = self.index.struct_fields(self.atom_id, declared);
         visitor.visit_map(StructWalker {
             index: self.index,
             fields,
@@ -702,10 +709,10 @@ impl<'i, 'a, 'de> VariantAccess<'de> for VariantWalker<'i, 'a> {
 
     fn struct_variant<V: Visitor<'de>>(
         self,
-        _fields: &'static [&'static str],
+        declared: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, ReifyError> {
-        let fields = self.index.struct_fields(self.atom_id);
+        let fields = self.index.struct_fields(self.atom_id, declared);
         visitor.visit_map(StructWalker {
             index: self.index,
             fields,
@@ -786,7 +793,7 @@ impl<'i, 'a, 'de> Deserializer<'de> for VariantPayload<'i, 'a> {
             }),
             VariantPayload::Struct(index, atom_id) => visitor.visit_map(StructWalker {
                 index,
-                fields: index.struct_fields(atom_id),
+                fields: index.struct_fields(atom_id, &[]),
                 pos: 0,
             }),
         }
