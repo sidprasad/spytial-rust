@@ -172,6 +172,14 @@ R-eq:      v == from_datum::<T>(&export(v))
 R-inspect: format!("{:?}", v) == replit::<T>(&export(v))
 ```
 
+Each relationalization rule has a property named after its Serde serializer
+callback in `eval-corpus/tests/rule_reify_pbt.rs`. The option category has two
+properties, `serialize_none` and `serialize_some`. When adding or changing a
+rule, specify its expected atoms and tuples in the corresponding property.
+The test checks that datum, reifies it after renaming IDs and reordering tuples,
+then exports the recovered value and checks the same facts again. The recursive
+properties exercise compositions of these rules.
+
 These are properties of compatible `Serialize` and `Deserialize`
 implementations. The serializer does not make arbitrary custom implementations
 inverse to each other.
