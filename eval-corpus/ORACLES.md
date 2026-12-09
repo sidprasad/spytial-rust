@@ -18,15 +18,22 @@ R-eq compares values. R-inspect compares text.
 
 ## 2. The claim
 
-The evaluation makes one claim:
+The round trip starts at the Serde value that the serializer emits. With a
+compatible reader, reification preserves the serialized constructors, named
+fields, scalar values, sequence positions, and map key/value associations.
+Each NaN occurrence has its own atom. Its floating-point width and NaN status
+survive. Its sign and payload bits do not. Maps have one value per key
+and records one value per field name. Their relations have no iteration
+order. These conventions bound the equality that a round trip can establish.
 
-> The datum keeps all information that the host language's printed output shows.
+R-inspect tests the resulting rendering when the printer depends only on
+these observations. The relational property suite also tests the other
+direction on emitted data: it renames atom IDs, permutes the datum, sends it
+through JSON, reifies it, exports it again, and compares the atoms and tuples.
 
-R-inspect tests this claim directly. R-eq supports it.
-
-String equality is a sufficient test for the claim. String equality is not a
-necessary test. If the two strings are equal, the datum kept the information.
-If the two strings differ, there are two possible causes:
+Matching strings establish rendering parity for that sample. They can hide
+a difference in the underlying values. When strings differ after successful
+reification, two possible causes are:
 
 1. The datum lost information.
 2. The value does not determine the string.
@@ -116,10 +123,10 @@ got       Skipped { kept: 1, dropped: 0 }
 The information is gone. The cause is the chosen inspection mechanism. The
 cause is not the relational form.
 
-Use this control to classify a suspected mode 3 failure: serialize the same
-value with `serde_json`. If `serde_json` also loses the information, the loss
-is in the mechanism. If `serde_json` keeps the information, the failure is
-mode 1.
+Check which Serde callbacks the source actually emits. Two sources with the
+same emitted representation cannot be distinguished by any consumer of it.
+JSON can erase further distinctions, including integer widths and `Some`
+wrappers, so a JSON comparison alone cannot locate the loss.
 
 ### Mode 4: the comparator is not reflexive
 
@@ -192,10 +199,9 @@ witness under the rule in section 5.
 
 Two further statements:
 
-1. R-inspect is the stronger oracle for this claim. `Debug` is written by
-   rustc. R-eq is a round trip through code written for this project at both
-   ends. R-eq is only as sharp as `PartialEq`. The signed-zero defect passed
-   R-eq.
+1. R-inspect uses the type’s own `Debug` implementation. It catches the
+   signed-zero defect that passed R-eq. Comparing float bits directly
+   also checks values whose distinction a printer can hide.
 2. The datum may hold more than the printed output holds. Sharing, identity
    and internal structure may be present and hidden by a view. Only the
    reverse direction is a defect. Only R-inspect tests the reverse direction.

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 /// # Root atom
 ///
 /// Atoms are stored in serialization order. Container and struct atoms are
-/// emitted before their children, but a `Some` wrapper for a nested option is
+/// emitted before their children, but a `Some` wrapper is
 /// emitted after its inner atom. Therefore `atoms[0]` is not always the root.
 /// [`from_datum`] finds the first atom that no relation targets;
 /// [`from_datum_root`] accepts an explicit id for callers that build or reorder
@@ -86,13 +86,10 @@ pub struct ITuple {
 /// `idx(sequence, u64, atom)`, or a map relation `map_entry(map, atom, atom)`.
 /// The target position is always the literal `"atom"`, the universal type.
 ///
-/// Tuples normally share one arity and agree on every position. The exception
-/// is an enum, whose variants all have the enum as their source type: a tuple
-/// variant's ternary `idx` and a struct variant's binary field named `idx`
-/// land in one record, `E.idx`, mixing arities. Per-tuple [`ITuple::types`]
-/// stays exact either way, and tuples are ordered longest-arity-first so that
-/// [`Self::types`] has the first tuple's arity; spytial-core treats the header
-/// of a mixed-arity record as meaningless and replaces it with an empty one.
+/// A `variant(enum, ordinal, payload)` record can target multiple payload
+/// types. The header joins their types, while each tuple keeps its exact
+/// types. Mixed arities are possible when user types share a serialized
+/// name, for example a struct with a field named `variant` and an enum.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct IRelation {
     /// Stable identifier for the record: `"{source type}.{name}"`, so

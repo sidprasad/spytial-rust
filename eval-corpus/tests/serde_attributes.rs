@@ -152,11 +152,8 @@ enum Shadowing {
     VariantValue(FieldVariantValue),
 }
 
-/// Externally tagged variants whose *field* names shadow the relations that
-/// mark a variant's payload. A tuple variant's `idx` is ternary and a field
-/// named `idx` is binary, so arity separates those. `variant_value` alone is
-/// genuinely ambiguous with a newtype variant, and `TwoFields` is the case
-/// that shows one more field is enough to resolve it.
+/// Externally tagged records can use ordinary field names that also occur
+/// in the representation of positional or newtype payloads.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 enum ExternalShadowed {
     Idx { idx: i32 },

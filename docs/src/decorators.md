@@ -51,12 +51,13 @@ struct RBNode {
 children down-and-right; the layout now encodes BST order.
 
 ```rust
-#[orientation(selector = "{x, y : RBNode | x->y in left}",  directions = ["left",  "below"])]
-#[orientation(selector = "{x, y : RBNode | x->y in right}", directions = ["right", "below"])]
+#[orientation(selector = "{x, y : RBNode | y in x.left.value}",  directions = ["left",  "below"])]
+#[orientation(selector = "{x, y : RBNode | y in x.right.value}", directions = ["right", "below"])]
 ```
 
-The selector reads: "for any pair `(x, y)` of `RBNode`s where `x -> y` is
-in the `left` relation, place `y` to the left of and below `x`."
+For each node `x`, `x.left` selects its option atom and `x.left.value`
+selects the child when present. The rule places that child to the left of and
+below `x`.
 
 **Stage 4 — make it a *red-black* tree.** Color nodes by their `color`
 field. The pattern matches *any* matching node, not specific instances.
@@ -85,11 +86,11 @@ keys, and the `None` sentinels are already implied by node color, labels,
 and absent edges. Drop them from the canvas.
 
 ```rust
-#[hide_atom(selector = "Color + u32 + None")]
+#[hide_atom(selector = "Color + unit_variant + u32 + None")]
 ```
 
-`Color + u32 + None` is a set expression: match any atom whose type is
-`Color`, `u32`, or the literal `None`. Each rule refined an existing
+`Color + unit_variant + u32 + None` is a set expression: match any atom whose type is
+`Color`, `unit_variant`, `u32`, or `None`. Each rule refined an existing
 structure rather than imposing an external aesthetic.
 
 ## Attribute reference

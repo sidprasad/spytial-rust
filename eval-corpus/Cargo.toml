@@ -21,3 +21,7 @@ spytial = { path = ".." }
 # suite does. Nothing in `spytial` sees this — the dependency arrow points from
 # the corpus to the crate, never back.
 proptest = "1"
+
+[dev-dependencies]
+serde-value = "0.7"
+serde_json = "1"

@@ -226,10 +226,10 @@ fn every_idx_position_is_a_declared_serde_value() {
     assert_eq!(
         ids,
         vec![
-            "PositionalVariant.idx",
             "sequence.idx",
             "tuple.idx",
-            "tuple_struct.idx"
+            "tuple_struct.idx",
+            "tuple_variant.idx"
         ]
     );
     let idx_tuples: Vec<_> = idx.iter().flat_map(|r| r.tuples.iter()).collect();
@@ -259,7 +259,7 @@ fn every_idx_position_is_a_declared_serde_value() {
 }
 
 // ──────────────────────────────────────────────
-// 4. Option<T> / Box<T> unwrapping
+// 4. Option<T> constructors
 // ──────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -268,7 +268,7 @@ struct WithOption {
 }
 
 #[test]
-fn option_some_unwraps_to_inner_value() {
+fn option_some_links_to_inner_value() {
     let val = WithOption { maybe: Some(99) };
     let inst = export_json_instance(&val);
 
@@ -276,7 +276,10 @@ fn option_some_unwraps_to_inner_value() {
     assert_eq!(maybe_rel.tuples.len(), 1);
     let target_id = &maybe_rel.tuples[0].atoms[1];
     let target = atom_by_id(&inst, target_id);
-    assert_eq!(target.label, "99");
+    assert_eq!(target.r#type, "Some");
+    let edge = &relation(&inst, "value").tuples[0].atoms;
+    assert_eq!(edge[0], *target_id);
+    assert_eq!(atom_by_id(&inst, &edge[1]).label, "99");
 }
 
 #[test]
@@ -297,10 +300,7 @@ struct NestedOption {
 }
 
 #[test]
-fn some_wraps_only_around_inner_none() {
-    // Some(None) gets a `Some` wrapper atom pointing at the `None`, so it is
-    // distinguishable from a plain `None`. (Some of a non-option still unwraps,
-    // covered by option_some_unwraps_to_inner_value.)
+fn some_none_is_distinct_from_none() {
     let inst = export_json_instance(&NestedOption { v: Some(None) });
     let target = atom_by_id(&inst, &relation(&inst, "v").tuples[0].atoms[1]);
     assert_eq!(target.r#type, "Some");
@@ -593,7 +593,7 @@ struct LinkedList {
 
 #[derive(Serialize, SpytialDecorators)]
 #[attribute(field = "data")]
-#[orientation(selector = "{x, y : Node | x->y in next}", directions = ["right"])]
+#[orientation(selector = "{x, y : Node | y in x.next.value}", directions = ["right"])]
 struct Node {
     data: u32,
     next: Option<Box<Node>>,
@@ -1007,7 +1007,7 @@ fn every_record_id_spells_its_source_type_and_name() {
         xs: vec![1, 2],
         pair: (3, true),
         m: [("k".to_string(), 4)].into_iter().collect(),
-        // `Some(None)` is the one shape that keeps a `Some` wrapper atom.
+        // Exercise the Some.value record.
         o: Some(None),
         d: Meters(1.5),
         shapes: vec![
@@ -1049,9 +1049,10 @@ fn every_record_id_spells_its_source_type_and_name() {
         "map.map_entry",
         "Some.value",
         "newtype_struct.value",
-        "Shape.variant_value",
-        "Shape.idx",
-        "Shape.w",
+        "Shape.variant",
+        "newtype_variant.variant_value",
+        "tuple_variant.idx",
+        "struct_variant.w",
     ] {
         relation_by_id(&inst, id);
     }
@@ -1150,11 +1151,7 @@ fn dots_in_serde_names_do_not_collide_record_ids() {
     assert_eq!(ids.len(), inst.relations.len(), "every record id is unique");
 }
 
-// The one mixed-arity record left. An enum's variants all have the enum as
-// their source type, so a tuple variant's ternary `idx` and a struct variant's
-// binary field named `idx` land in one record, `Payload.idx`. Its header joins
-// the common prefix and keeps the longest arity, and every tuple stays exact.
-
+// A positional payload and a record field named idx have separate sources.
 #[derive(Serialize)]
 enum Payload {
     Positional(u32, u32),
@@ -1168,26 +1165,17 @@ struct MixedArity {
 }
 
 #[test]
-fn enum_variants_sharing_a_relation_name_keep_one_ragged_record() {
+fn tuple_positions_and_named_variant_fields_have_separate_records() {
     let inst = export_json_instance(&MixedArity {
         a: Payload::Named { idx: 9 },
         b: Payload::Positional(10, 11),
     });
-
-    assert_eq!(relations_named(&inst, "idx").len(), 1);
-    let rel = relation_by_id(&inst, "Payload.idx");
-    assert_eq!(rel.tuples.len(), 3);
-    // Position 0 is the enum in every tuple; the rest disagree and widen.
-    assert_eq!(rel.types, vec!["Payload", "atom", "atom"]);
-
-    let field_tuples: Vec<_> = rel.tuples.iter().filter(|t| t.atoms.len() == 2).collect();
-    let seq_tuples: Vec<_> = rel.tuples.iter().filter(|t| t.atoms.len() == 3).collect();
-    assert_eq!(field_tuples.len(), 1);
-    assert_eq!(seq_tuples.len(), 2);
-    assert_eq!(field_tuples[0].types, vec!["Payload", "atom"]);
-    for tuple in seq_tuples {
-        assert_eq!(tuple.types, vec!["Payload", "u64", "atom"]);
-    }
+    let field = relation_by_id(&inst, "struct_variant.idx");
+    let positions = relation_by_id(&inst, "tuple_variant.idx");
+    assert_eq!(field.types, ["struct_variant", "atom"]);
+    assert_eq!(positions.types, ["tuple_variant", "u64", "atom"]);
+    assert_eq!(field.tuples.len(), 1);
+    assert_eq!(positions.tuples.len(), 2);
 }
 
 #[test]
@@ -1199,15 +1187,15 @@ fn ragged_record_orders_longest_tuples_first() {
     // emitted datum is still a contract of its own: the header describes the
     // longest tuple, a longest tuple comes first, and neither depends on which
     // variant serialized first.
-    let forward = export_json_instance(&MixedArity {
-        a: Payload::Named { idx: 9 },
-        b: Payload::Positional(10, 11),
-    });
-    let reversed = export_json_instance(&MixedArity {
-        a: Payload::Positional(10, 11),
-        b: Payload::Named { idx: 9 },
-    });
-
+    // A renamed struct can share an enum's source type and use a field
+    // called variant, producing a binary and a ternary tuple in one record.
+    #[derive(Serialize)]
+    #[serde(rename = "Payload")]
+    struct Record {
+        variant: bool,
+    }
+    let forward = export_json_instance(&(Record { variant: true }, Payload::Positional(10, 11)));
+    let reversed = export_json_instance(&(Payload::Positional(10, 11), Record { variant: true }));
     for inst in [&forward, &reversed] {
         for rel in &inst.relations {
             assert_eq!(
@@ -1219,7 +1207,7 @@ fn ragged_record_orders_longest_tuples_first() {
         }
     }
     assert_eq!(
-        relation_by_id(&forward, "Payload.idx").types,
-        relation_by_id(&reversed, "Payload.idx").types
+        relation_by_id(&forward, "Payload.variant").types,
+        relation_by_id(&reversed, "Payload.variant").types
     );
 }

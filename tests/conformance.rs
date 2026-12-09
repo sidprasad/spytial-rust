@@ -258,7 +258,7 @@ fn nth_of_type(datum: &JsonDataInstance, ty: &str, n: usize) -> String {
 // ──────────────────────────────────────────────
 
 #[derive(Serialize, SpytialDecorators)]
-#[orientation(selector = "{x : Node, y : Node | x.next = y}", directions = ["right"])]
+#[orientation(selector = "{x : Node, y : Node | x.next.value = y}", directions = ["right"])]
 struct Node {
     val: u32,
     next: Option<Box<Node>>,
@@ -307,8 +307,8 @@ fn list_orientation_carries_down_the_whole_tail() {
 // ──────────────────────────────────────────────
 
 #[derive(Serialize, SpytialDecorators)]
-#[orientation(selector = "{x : Tree, y : Tree | x.left = y}", directions = ["left", "below"])]
-#[orientation(selector = "{x : Tree, y : Tree | x.right = y}", directions = ["right", "below"])]
+#[orientation(selector = "{x : Tree, y : Tree | x.left.value = y}", directions = ["left", "below"])]
+#[orientation(selector = "{x : Tree, y : Tree | x.right.value = y}", directions = ["right", "below"])]
 struct Tree {
     val: u32,
     left: Option<Box<Tree>>,
@@ -550,7 +550,7 @@ fn vec_elements_are_reachable_through_the_index() {
 // ──────────────────────────────────────────────
 
 #[derive(Serialize, SpytialDecorators)]
-#[cyclic(selector = "next")]
+#[cyclic(selector = "next.value + (next :> None)")]
 struct Ring {
     val: u32,
     next: Option<Box<Ring>>,
@@ -593,7 +593,7 @@ fn cyclic_fragment_membership_is_symmetric() {
         &ring,
         json!([
             { "query": format!("cyclic({head})"), "equals": [&head, &mid, &tail, &none],
-              "because": "the fragment is every atom `next` reaches, including the None terminator" },
+              "because": "the fragment follows each present successor and includes the None terminator" },
             { "query": format!("cyclic({mid})"), "equals": [&head, &mid, &tail, &none],
               "because": "membership is symmetric, so any member reports the same fragment" },
         ]),
@@ -752,6 +752,38 @@ fn a_selector_sees_the_union_of_same_named_records() {
               "because": "`name` selects Person.name's tuple" },
             { "query": format!("must.below({company})"), "contains": [&acme],
               "because": "`name` selects Company.name's tuple as well — the union of both records, not the first" },
+        ]),
+    ));
+}
+
+#[derive(Serialize, SpytialDecorators)]
+#[orientation(selector = "{x : Operation, y : Operand | y in (x.variant[u32]).arg}", directions = ["right"])]
+enum Operation {
+    Write { arg: Operand },
+}
+
+#[derive(Serialize, SpytialDecorators)]
+struct Operand {
+    value: bool,
+}
+
+#[test]
+fn enum_record_fields_are_reachable_through_the_variant_payload() {
+    if harness().is_none() {
+        return;
+    }
+    let op = Operation::Write {
+        arg: Operand { value: true },
+    };
+    let datum = export_json_instance(&op);
+    let root = nth_of_type(&datum, "Operation", 0);
+    let arg = nth_of_type(&datum, "Operand", 0);
+    assert_conforms(case(
+        "enum field selector",
+        &op,
+        json!([
+            {"query": format!("must.rightOf({root})"), "contains": [arg],
+             "because": "the orientation follows the variant payload to its named field"}
         ]),
     ));
 }
