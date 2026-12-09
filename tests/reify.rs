@@ -116,6 +116,12 @@ struct Meters(f64);
 struct Unit;
 
 #[test]
+fn self_describing_newtypes_keep_each_wrapper() {
+    use serde_value::Value::{Bool, Newtype};
+    full_roundtrip(Newtype(Box::new(Newtype(Box::new(Bool(true))))));
+}
+
+#[test]
 fn structs() {
     full_roundtrip(Point { x: 1, y: 2 });
     full_roundtrip(Line {
