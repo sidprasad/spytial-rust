@@ -23,6 +23,11 @@ commands above do not reach it. Run its tests directly:
 cargo test --manifest-path eval-corpus/Cargo.toml
 ```
 
+When changing a Serde relationalization rule, extend the reconstruction
+property tests in `eval-corpus/tests/` in the same change. Exercise the rule
+inside generated compound values, check the atoms or tuples it promises,
+and check both value and inspection round trips wherever each applies.
+
 ## Running examples
 
 ```sh
