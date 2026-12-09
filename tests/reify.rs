@@ -221,15 +221,30 @@ fn explicit_root() {
 
 #[test]
 fn nested_options_round_trip() {
-    // `export` inserts a `Some` wrapper only around an inner `None`/`Some`, so
-    // `Some(None)` is distinct from `None` and arbitrary nesting is recoverable,
-    // while `Some(non-option)` stays unwrapped. (Was the Codex #67 collapse;
-    // fixed for #68.)
     full_roundtrip(Some(Option::<i32>::None)); // Some(None) — was the bug
     full_roundtrip(Option::<i32>::None); // None
-    full_roundtrip(Some(Some(5_i32))); // unwrapped, clean
+    full_roundtrip(Some(Some(5_i32)));
     full_roundtrip(Some(Some(Option::<i32>::None))); // Some(Some(None))
     full_roundtrip(vec![Some(Some(1_i32)), Some(None), None]);
+}
+
+#[test]
+fn untagged_boolean_and_optional_boolean_round_trip() {
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Reading {
+        Bare(bool),
+        Wrapped(Option<bool>),
+    }
+
+    full_roundtrip(Reading::Bare(true));
+    full_roundtrip(Reading::Wrapped(Some(true)));
+}
+
+#[test]
+fn an_option_requires_an_option_atom() {
+    let datum = export_json_instance(&true);
+    assert!(from_datum::<Option<bool>>(&datum).is_err());
 }
 
 #[test]

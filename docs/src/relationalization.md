@@ -42,9 +42,8 @@ map_entry(map, key, value)      // a map entry
 Formally, let `E(x)` be the atom ID returned when the serializer visits `x`.
 For a scalar, `E(x)` identifies its value atom. For a composite value, the
 serializer creates a parent atom, recursively obtains `E` for each part, and
-adds the corresponding tuples above. The return value is the parent atom ID.
-`Option` is the exception: an ordinary `Some(x)` returns `E(x)` without a new
-parent atom, as specified in the table below.
+adds the corresponding tuples above. The return value is the parent atom ID. For `Some(x)`, it is the wrapper
+atom, and `value(wrapper, E(x))` records its child.
 
 The `value`, `position`, and `key` positions refer to atom IDs, even when a
 diagram displays their labels. A field name is a relation name because it is a
@@ -106,7 +105,7 @@ the target type `T`; the graph alone does not specify a Rust type.
 | `char` | One `char` atom labeled with the character itself. | Read the character from the label. |
 | `string` | One `string` atom labeled with the raw UTF-8 text. | Supply that text to Serde's string visitor. |
 | `byte array` | One `bytes` atom labeled like `[0, 255]`. | Parse the list of decimal bytes from the label. |
-| `option` | `None` is one `None` atom. `Some(x)` normally uses the atom for `x` directly. If `x` is itself a `None` or `Some` atom, a `Some` atom and `value(Some, x)` preserve the nesting. | A `None` atom means absent; a `Some` atom follows `value`; any other atom is treated as an unwrapped `Some(x)`. |
+| `option` | `None` is one shared atom. Each `Some(x)` has a fresh `Some` atom and a binary `value(wrapper, x)` tuple. | Follow one `value` relation per `Some`. A bare child cannot establish that an option was present. |
 | `unit` | One `unit` atom labeled `()`. | Visit unit. |
 | `unit_struct` | One `unit_struct` atom labeled with the struct name. | Visit unit for the requested struct type. |
 | `unit_variant` | One atom whose type is the enum name and whose label is the variant name. | Select the variant from the label; it has no payload. |
@@ -119,6 +118,10 @@ the target type `T`; the graph alone does not specify a Rust type.
 | `map` | One `map` atom and `map_entry(map, key, value)` for each entry. Keys and values are both atoms and may themselves be containers. | Visit the key and value of each entry. |
 | `struct` | One atom whose type and label are the struct name; each serialized field `f` adds `f(struct, value)`. | Supply relation names as field names to the requested struct's `Deserialize` implementation. |
 | `struct_variant` | One enum-type atom labeled with the variant name; each serialized field `f` adds `f(variant, value)`. | Select the variant, then supply its field relations. |
+
+An optional tree child is reached as `x.left.value`. With older exports,
+`x.left` reached a present child directly. A missing child is still reached
+as `x.left` and has type `None`.
 
 The exporter serializes position atoms as `u64`. A sequence or map
 whose length is unknown when serialization begins is labeled `seq[0]` or
@@ -144,7 +147,7 @@ let debug_text = replit::<T>(&instance)?;
 chooses the first atom with no incoming relation as the root, then drives
 `T::deserialize` from that atom. `from_datum_root` accepts an explicit root ID
 for a caller-supplied or reordered instance. Root selection is based on
-relations because a nested `Some` wrapper is emitted *after* its inner atom;
+relations because a `Some` wrapper is emitted *after* its inner atom;
 therefore `atoms[0]` is not always the root. The exported shape has no `rootId`
 field.
 

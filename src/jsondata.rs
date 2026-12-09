@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 /// # Root atom
 ///
 /// Atoms are stored in serialization order. Container and struct atoms are
-/// emitted before their children, but a `Some` wrapper for a nested option is
+/// emitted before their children, but a `Some` wrapper is
 /// emitted after its inner atom. Therefore `atoms[0]` is not always the root.
 /// [`from_datum`] finds the first atom that no relation targets;
 /// [`from_datum_root`] accepts an explicit id for callers that build or reorder

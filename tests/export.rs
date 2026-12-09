@@ -259,7 +259,7 @@ fn every_idx_position_is_a_declared_serde_value() {
 }
 
 // ──────────────────────────────────────────────
-// 4. Option<T> / Box<T> unwrapping
+// 4. Option<T> constructors
 // ──────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -268,7 +268,7 @@ struct WithOption {
 }
 
 #[test]
-fn option_some_unwraps_to_inner_value() {
+fn option_some_links_to_inner_value() {
     let val = WithOption { maybe: Some(99) };
     let inst = export_json_instance(&val);
 
@@ -276,7 +276,10 @@ fn option_some_unwraps_to_inner_value() {
     assert_eq!(maybe_rel.tuples.len(), 1);
     let target_id = &maybe_rel.tuples[0].atoms[1];
     let target = atom_by_id(&inst, target_id);
-    assert_eq!(target.label, "99");
+    assert_eq!(target.r#type, "Some");
+    let edge = &relation(&inst, "value").tuples[0].atoms;
+    assert_eq!(edge[0], *target_id);
+    assert_eq!(atom_by_id(&inst, &edge[1]).label, "99");
 }
 
 #[test]
@@ -297,10 +300,7 @@ struct NestedOption {
 }
 
 #[test]
-fn some_wraps_only_around_inner_none() {
-    // Some(None) gets a `Some` wrapper atom pointing at the `None`, so it is
-    // distinguishable from a plain `None`. (Some of a non-option still unwraps,
-    // covered by option_some_unwraps_to_inner_value.)
+fn some_none_is_distinct_from_none() {
     let inst = export_json_instance(&NestedOption { v: Some(None) });
     let target = atom_by_id(&inst, &relation(&inst, "v").tuples[0].atoms[1]);
     assert_eq!(target.r#type, "Some");
@@ -593,7 +593,7 @@ struct LinkedList {
 
 #[derive(Serialize, SpytialDecorators)]
 #[attribute(field = "data")]
-#[orientation(selector = "{x, y : Node | x->y in next}", directions = ["right"])]
+#[orientation(selector = "{x, y : Node | y in x.next.value}", directions = ["right"])]
 struct Node {
     data: u32,
     next: Option<Box<Node>>,
@@ -1007,7 +1007,7 @@ fn every_record_id_spells_its_source_type_and_name() {
         xs: vec![1, 2],
         pair: (3, true),
         m: [("k".to_string(), 4)].into_iter().collect(),
-        // `Some(None)` is the one shape that keeps a `Some` wrapper atom.
+        // Exercise the Some.value record.
         o: Some(None),
         d: Meters(1.5),
         shapes: vec![
