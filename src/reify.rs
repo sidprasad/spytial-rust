@@ -414,11 +414,7 @@ impl<'i, 'a, 'de> Deserializer<'de> for NodeDeserializer<'i, 'a> {
                 let inner = self.index.single_target(self.atom_id, "value")?;
                 visitor.visit_some(self.child(inner))
             }
-            // A newtype struct is transparent in every self-describing format.
-            "newtype_struct" => {
-                let inner = self.index.single_target(self.atom_id, "value")?;
-                self.child(inner).deserialize_any(visitor)
-            }
+            "newtype_struct" => self.deserialize_newtype_struct("", visitor),
             "sequence" | "tuple" | "tuple_struct" => self.deserialize_seq(visitor),
             "map" => self.deserialize_map(visitor),
             _ => self.deserialize_named_any(visitor),
