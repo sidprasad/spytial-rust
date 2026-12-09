@@ -1,13 +1,13 @@
 //! Properties of the atoms and relations that the Rust reader consumes.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Debug;
 
 use proptest::prelude::*;
-use proptest::test_runner::{FileFailurePersistence, TestCaseResult};
+use proptest::test_runner::{FileFailurePersistence, RngAlgorithm, TestCaseResult, TestRng};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_value::Value;
 use spytial::{export::try_export_json_instance, from_datum, jsondata::JsonDataInstance, replit};
-use spytial_eval_corpus::pbt::{nest, Floats, Pool};
+use spytial_eval_corpus::pbt::{nest, Floats, Nest, Pool};
 
 fn check_reconstruction<T>(value: &T, datum: &JsonDataInstance) -> TestCaseResult
 where
@@ -50,6 +50,35 @@ fn relabel_graph(datum: &mut JsonDataInstance, salt: u64) {
     }
     datum.atoms.reverse();
     datum.relations.reverse();
+}
+
+fn shuffle<T>(items: &mut [T], rng: &mut TestRng) {
+    for i in (1..items.len()).rev() {
+        items.swap(i, rng.random_range(0..=i));
+    }
+}
+
+fn shuffle_datum(datum: &mut JsonDataInstance, seed: &[u8; 32]) {
+    let mut rng = TestRng::from_seed(RngAlgorithm::ChaCha, seed);
+    shuffle(&mut datum.atoms, &mut rng);
+    shuffle(&mut datum.relations, &mut rng);
+    for relation in &mut datum.relations {
+        shuffle(&mut relation.tuples, &mut rng);
+    }
+}
+
+// Compare facts after applying the same ID correspondence to both exports.
+// Nest serializes in a deterministic traversal order, including its BTreeMaps,
+// so relabel_graph can pair atoms by occurrence even if their original IDs differ.
+fn sorted_facts(datum: &mut JsonDataInstance) -> serde_json::Result<serde_json::Value> {
+    datum.atoms.sort_by(|a, b| a.id.cmp(&b.id));
+    datum.relations.sort_by(|a, b| a.id.cmp(&b.id));
+    for relation in &mut datum.relations {
+        relation
+            .tuples
+            .sort_by(|a, b| a.atoms.cmp(&b.atoms).then(a.types.cmp(&b.types)));
+    }
+    serde_json::to_value(datum)
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
@@ -100,6 +129,46 @@ proptest! {
         let mut datum = try_export_json_instance(&v)?;
         relabel_graph(&mut datum, salt);
         check_reconstruction(&v, &datum)?;
+    }
+
+    #[test]
+    fn reexport_recovers_the_wire_datum(v in nest(Floats::WithNan, Pool::Wide),
+        salt in any::<u64>(), seed in any::<[u8; 32]>()) {
+        let mut input = try_export_json_instance(&v)?;
+        relabel_graph(&mut input, salt);
+        shuffle_datum(&mut input, &seed);
+        let bytes = serde_json::to_vec(&input)?;
+        let mut wire: JsonDataInstance = serde_json::from_slice(&bytes)?;
+        let recovered: Nest = from_datum(&wire)?;
+        let mut output = try_export_json_instance(&recovered)?;
+        relabel_graph(&mut output, salt);
+        prop_assert_eq!(sorted_facts(&mut wire)?, sorted_facts(&mut output)?);
+    }
+
+    #[test]
+    fn compound_map_keys_survive_tuple_reordering(entries in prop::collection::btree_map(
+        (any::<i16>(), prop::option::of(any::<String>())), any::<i128>(), 0..8),
+        salt in any::<u64>(), seed in any::<[u8; 32]>()) {
+        let mut datum = try_export_json_instance(&entries)?;
+        relabel_graph(&mut datum, salt);
+        shuffle_datum(&mut datum, &seed);
+        check_reconstruction::<BTreeMap<_, _>>(&entries, &datum)?;
+    }
+
+    #[test]
+    fn non_nan_floats_preserve_every_bit(b32 in any::<u32>(), b64 in any::<u64>()) {
+        let f32s = [f32::from_bits(b32), -0.0, 0.0, f32::from_bits(1), f32::NEG_INFINITY];
+        let f64s = [f64::from_bits(b64), -0.0, 0.0, f64::from_bits(1), f64::INFINITY];
+        let datum = try_export_json_instance(&(f32s, f64s))?;
+        let (got32, got64): ([f32; 5], [f64; 5]) = from_datum(&datum)?;
+        for (want, got) in f32s.iter().zip(got32) {
+            if want.is_nan() { prop_assert!(got.is_nan()); }
+            else { prop_assert_eq!(want.to_bits(), got.to_bits()); }
+        }
+        for (want, got) in f64s.iter().zip(got64) {
+            if want.is_nan() { prop_assert!(got.is_nan()); }
+            else { prop_assert_eq!(want.to_bits(), got.to_bits()); }
+        }
     }
 
     #[test]

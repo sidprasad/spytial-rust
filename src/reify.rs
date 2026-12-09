@@ -9,31 +9,24 @@
 //!
 //! # Scope
 //!
-//! Covers the full serde tree model: primitives (including `i128`/`u128`),
-//! byte arrays, `Option`, sequences, tuples, tuple/newtype/unit structs, maps,
-//! structs, and all enum variant shapes. That
-//! is exactly what [`crate::export`] produces, which is acyclic by construction
-//! — arena/index "graphs" round-trip as plain data (a self-loop is the integer
-//! index `Some(0)`, not a pointer). True `Rc<RefCell>` pointer cycles are not
-//! representable in the exported form and are out of scope; sharing/aliasing is
-//! not preserved (export duplicates it), which is invisible to `==`/`{:?}`.
-//!
-//! Each `Some` contributes a wrapper and a `value` relation to its child.
+//! The exporter represents all Serde value forms as atoms and relations.
+//! Typed reconstruction also relies on the target's `Deserialize` implementation
+//! inverting its `Serialize` representation under these conventions. Each
+//! `Some` has a wrapper, positional containers retain their order, and maps
+//! relate keys to values. Map iteration order is outside that relation.
+//! Each NaN occurrence gets a fresh atom of its float width. Its visible
+//! scalar value is NaN, so its IEEE sign and payload cannot be recovered.
 //!
 //! # Self-describing reconstruction
 //!
-//! Reconstruction is type-driven: `T` says what to expect and this module goes
-//! looking for it. Three serde representations cannot work that way, because
-//! they buffer a value *before* they know its type — `#[serde(flatten)]`,
-//! `#[serde(untagged)]`, and the internally and adjacently tagged enum forms.
-//! They call [`serde::de::Deserializer::deserialize_any`], which answers from the atom's
-//! own `type` and outgoing relations rather than from `T`. See that method for
-//! the ambiguous shapes it cannot tell apart.
+//! Some Serde readers buffer input before they know its type. For calls to
+//! [`serde::de::Deserializer::deserialize_any`], the atom type and outgoing
+//! relations determine the visitor method. A target's buffer can itself
+//! limit reconstruction. For instance, Serde's derived untagged enum reader
+//! can reject a `u128` that [`from_datum::<u128>`](from_datum) reads directly.
 //!
-//! What `Serialize` never emits stays unrecoverable, whatever reify does:
-//! `#[serde(skip)]` hides a field from the datum, so `Deserialize` fills it
-//! from `Default` and `{:?}` disagrees. That is a limit of `Serialize` as the
-//! inspection mechanism, not of the relational form.
+//! A Rust value's pointer identity or aliasing can only be reconstructed when
+//! the value's Serde representation explicitly describes those relationships.
 
 use crate::jsondata::{IAtom, ITuple, JsonDataInstance};
 use serde::de::{
@@ -129,9 +122,10 @@ pub fn from_datum_root<T: DeserializeOwned>(
 
 /// Reconstruct a `T` and return its `Debug` string — the REPL-equivalent output.
 ///
-/// Equivalent to `format!("{:?}", from_datum::<T>(datum)?)`. Because the value
-/// is parsed into a real `T` and Rust's own `Debug` re-renders it, this matches
-/// `format!("{:?}", original)` exactly (custom `Debug` impls included).
+/// Equivalent to `format!("{:?}", from_datum::<T>(datum)?)`. This matches
+/// the original rendering when `Debug` depends only on the reconstructed
+/// Serde value. For example, a map printer may expose iteration order, and
+/// a custom float printer may expose the bits of a NaN.
 pub fn replit<T: DeserializeOwned + Debug>(datum: &JsonDataInstance) -> Result<String, ReifyError> {
     Ok(format!("{:?}", from_datum::<T>(datum)?))
 }
