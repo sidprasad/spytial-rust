@@ -541,3 +541,15 @@ fn a_numeric_enum_reader_recovers_the_serde_ordinal() {
     }
     full_roundtrip(vec![WireCode(7), WireCode(11), WireCode(7)]);
 }
+
+#[test]
+fn a_numeric_atom_id_cannot_supply_a_missing_position() {
+    let mut datum = export_json_instance(&vec![true]);
+    let idx = datum
+        .relations
+        .iter_mut()
+        .find(|r| r.name == "idx")
+        .unwrap();
+    idx.tuples[0].atoms[1] = "0".to_owned();
+    assert!(from_datum::<Vec<bool>>(&datum).is_err());
+}

@@ -191,27 +191,28 @@ impl<'a> Index<'a> {
     }
 
     /// Element atom ids for a sequence/tuple, ordered by the `idx` position.
-    fn seq_elems(&self, src: &str) -> Vec<&'a str> {
-        let mut items: Vec<(usize, &'a str)> = Vec::new();
+    fn seq_elems(&self, src: &str) -> Result<Vec<&'a str>, ReifyError> {
+        let mut items = Vec::new();
         if let Some(tuples) = self.out.get(src).and_then(|m| m.get("idx")) {
-            for t in tuples {
-                if let (Some(pos), Some(elem)) = (t.atoms.get(1), t.atoms.get(2)) {
-                    // Current export output stores the position as an ordinary
-                    // value atom. Fall back to the raw tuple entry so data from
-                    // older spytial versions remains reifiable.
-                    let position_value = self
-                        .atoms
-                        .get(pos.as_str())
-                        .map(|atom| atom.label.as_str())
-                        .unwrap_or(pos.as_str());
-                    if let Ok(p) = position_value.parse::<usize>() {
-                        items.push((p, elem.as_str()));
-                    }
+            for tuple in tuples {
+                let [_, position_id, element] = tuple.atoms.as_slice() else {
+                    return Err(ReifyError::msg(
+                        "expected idx(container, position, element)",
+                    ));
+                };
+                let position = self.atom(position_id)?;
+                if position.r#type != "u64" {
+                    return Err(ReifyError::msg("expected a u64 position atom"));
                 }
+                let index = position
+                    .label
+                    .parse::<u64>()
+                    .map_err(|e| ReifyError::msg(format!("invalid sequence position: {e}")))?;
+                items.push((index, element.as_str()));
             }
         }
-        items.sort_by_key(|(p, _)| *p);
-        items.into_iter().map(|(_, e)| e).collect()
+        items.sort_by_key(|(index, _)| *index);
+        Ok(items.into_iter().map(|(_, element)| element).collect())
     }
 
     /// (key atom id, value atom id) pairs for a map's `map_entry` relation.
@@ -457,7 +458,7 @@ impl<'i, 'a, 'de> Deserializer<'de> for NodeDeserializer<'i, 'a> {
     }
 
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReifyError> {
-        let elems = self.index.seq_elems(self.atom_id);
+        let elems = self.index.seq_elems(self.atom_id)?;
         visitor.visit_seq(SeqWalker {
             index: self.index,
             elems,
@@ -691,7 +692,7 @@ impl<'i, 'a, 'de> VariantAccess<'de> for VariantWalker<'i, 'a> {
         _len: usize,
         visitor: V,
     ) -> Result<V::Value, ReifyError> {
-        let elems = self.index.seq_elems(self.atom_id);
+        let elems = self.index.seq_elems(self.atom_id)?;
         visitor.visit_seq(SeqWalker {
             index: self.index,
             elems,
@@ -780,7 +781,7 @@ impl<'i, 'a, 'de> Deserializer<'de> for VariantPayload<'i, 'a> {
             VariantPayload::Newtype(node) => node.deserialize_any(visitor),
             VariantPayload::Tuple(index, atom_id) => visitor.visit_seq(SeqWalker {
                 index,
-                elems: index.seq_elems(atom_id),
+                elems: index.seq_elems(atom_id)?,
                 pos: 0,
             }),
             VariantPayload::Struct(index, atom_id) => visitor.visit_map(StructWalker {
