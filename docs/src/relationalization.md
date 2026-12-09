@@ -55,7 +55,10 @@ example, `Person.name` and `Company.name` are separate records, both named
 `name`. An `ITuple` contains parallel `atoms` and `types` lists. The record's
 `types` is a summary of its tuples: a position with differing types becomes
 `atom`, and a mixed-arity record retains the longest arity. The tuple's own
-`types` remains exact. A dot or backslash in either part of a relation ID is
+`types` remains exact. A named struct or enum whose serialized name collides with a built-in atom
+type gets the prefix `rust$`. For example, a struct named `map` has atom type
+`rust$map`. A name already beginning with `rust$` takes the prefix again.
+A dot or backslash in either part of a relation ID is
 escaped with a backslash.
 
 The following example shows the difference between a container atom, an
@@ -174,8 +177,7 @@ inverse to each other.
 - **Some Serde representations need self-description.** `flatten`, `untagged`,
   and internally or adjacently tagged enums can call `deserialize_any` before
   the target shape is known. Reification then infers a shape from the atom type,
-  label, and outgoing relations. In this path, a user type named like a built-in
-  atom type (such as `map`), a unit variant whose name equals its enum name,
+  label, and outgoing relations. In this path, a unit variant whose name equals its enum name,
   and a one-field struct variant whose only field is `variant_value` are
   ambiguous. The last shape is indistinguishable from a newtype variant in
   the exported instance. A zero-field struct variant or zero-element tuple

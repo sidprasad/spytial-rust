@@ -299,7 +299,8 @@ impl<'i, 'a> NodeDeserializer<'i, 'a> {
         // on relation names, because a struct is free to have a field called
         // `idx` or `variant_value`, which would otherwise read as an enum
         // variant's payload rather than as the field it is.
-        if a.label == a.r#type {
+        let nominal_name = a.r#type.strip_prefix("rust$").unwrap_or(&a.r#type);
+        if a.label == nominal_name {
             return self.deserialize_struct("", &[], visitor);
         }
 
@@ -369,8 +370,6 @@ impl<'i, 'a, 'de> Deserializer<'de> for NodeDeserializer<'i, 'a> {
     ///
     /// * `enum E { E }` — a variant named after its own enum, which reads back
     ///   as a struct.
-    /// * A struct named after one of export's built-in atom types (`map`,
-    ///   `sequence`, `unit`, ...), which is answered as that built-in.
     /// * `enum E { V { variant_value: T } }` — an externally tagged struct
     ///   variant whose only field is named `variant_value`, which is written
     ///   exactly like the newtype variant `E::V(T)` and reads back as one. A
