@@ -414,3 +414,43 @@ fn self_describing_representations_round_trip() {
     full_roundtrip(Untagged::Text("s".into()));
     full_roundtrip(Untagged::Nothing);
 }
+
+#[test]
+fn user_type_names_cannot_alias_the_formats_atom_types() {
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(rename = "map")]
+    struct NamedMap {
+        ready: bool,
+    }
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(rename = "rust$map")]
+    struct Prefixed {
+        count: u8,
+    }
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(rename = "bool")]
+    enum NamedBool {
+        #[serde(rename = "true")]
+        Yes,
+    }
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Item {
+        Map(NamedMap),
+        Prefixed(Prefixed),
+        Enum(NamedBool),
+        Bool(bool),
+    }
+
+    let values = vec![
+        Item::Map(NamedMap { ready: true }),
+        Item::Prefixed(Prefixed { count: 7 }),
+        Item::Enum(NamedBool::Yes),
+        Item::Bool(true),
+    ];
+    let datum = export_json_instance(&values);
+    for ty in ["rust$map", "rust$rust$map", "rust$bool", "bool"] {
+        assert!(datum.atoms.iter().any(|a| a.r#type == ty));
+    }
+    full_roundtrip(values);
+}

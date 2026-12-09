@@ -39,6 +39,45 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::fmt;
 
+/// Keep user-supplied type names distinct from Serde's built-in atom types.
+/// Escape the prefix itself so this mapping is injective for arbitrary renames.
+fn nominal_type(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.starts_with("rust$")
+        || matches!(
+            name,
+            "bool"
+                | "i8"
+                | "i16"
+                | "i32"
+                | "i64"
+                | "i128"
+                | "u8"
+                | "u16"
+                | "u32"
+                | "u64"
+                | "u128"
+                | "f32"
+                | "f64"
+                | "char"
+                | "string"
+                | "bytes"
+                | "unit"
+                | "None"
+                | "Some"
+                | "sequence"
+                | "tuple"
+                | "tuple_struct"
+                | "unit_struct"
+                | "newtype_struct"
+                | "map"
+        )
+    {
+        format!("rust${name}").into()
+    } else {
+        name.into()
+    }
+}
+
 /// Join an incoming tuple's position types into a relation's stored header.
 ///
 /// Relations are keyed by source type and name, so a record's tuples normally
@@ -517,7 +556,7 @@ impl<'a> Serializer for &'a mut JsonDataSerializer {
         variant: &str,
     ) -> Result<Self::Ok, Self::Error> {
         self.collect_decorators_for_type(enum_name);
-        Ok(self.get_or_create_value_atom(enum_name, variant))
+        Ok(self.get_or_create_value_atom(&nominal_type(enum_name), variant))
     }
 
     fn serialize_newtype_struct<T: ?Sized + Serialize>(
@@ -544,12 +583,13 @@ impl<'a> Serializer for &'a mut JsonDataSerializer {
         value: &T,
     ) -> Result<Self::Ok, Self::Error> {
         self.collect_decorators_for_type(enum_name);
-        let variant_id = self.emit_atom(enum_name, variant);
+        let enum_type = nominal_type(enum_name);
+        let variant_id = self.emit_atom(&enum_type, variant);
         let inner_id = value.serialize(&mut *self)?;
         self.push_relation(
             "variant_value",
             vec![variant_id.clone(), inner_id],
-            vec![enum_name, "atom"],
+            vec![&enum_type, "atom"],
         );
         Ok(variant_id)
     }
@@ -598,11 +638,12 @@ impl<'a> Serializer for &'a mut JsonDataSerializer {
         _len: usize,
     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
         self.collect_decorators_for_type(enum_name);
-        let variant_id = self.emit_atom(enum_name, variant);
+        let enum_type = nominal_type(enum_name);
+        let variant_id = self.emit_atom(&enum_type, variant);
         Ok(TupleVariantSerializer {
             serializer: self,
             variant_id,
-            variant_type: enum_name.to_string(),
+            variant_type: enum_type.into_owned(),
             index: 0,
         })
     }
@@ -625,13 +666,14 @@ impl<'a> Serializer for &'a mut JsonDataSerializer {
         name: &str,
         _len: usize,
     ) -> Result<Self::SerializeStruct, Self::Error> {
-        let struct_id = self.emit_atom(name, name);
+        let struct_type = nominal_type(name);
+        let struct_id = self.emit_atom(&struct_type, name);
         self.collect_decorators_for_type(name);
 
         Ok(StructSerializer {
             serializer: self,
             struct_id,
-            struct_type: name.to_string(),
+            struct_type: struct_type.into_owned(),
         })
     }
 
@@ -645,11 +687,12 @@ impl<'a> Serializer for &'a mut JsonDataSerializer {
         _len: usize,
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
         self.collect_decorators_for_type(enum_name);
-        let variant_id = self.emit_atom(enum_name, variant);
+        let enum_type = nominal_type(enum_name);
+        let variant_id = self.emit_atom(&enum_type, variant);
         Ok(StructVariantSerializer {
             serializer: self,
             variant_id,
-            variant_type: enum_name.to_string(),
+            variant_type: enum_type.into_owned(),
         })
     }
 }
