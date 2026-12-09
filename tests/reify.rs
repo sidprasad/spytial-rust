@@ -53,6 +53,23 @@ fn primitives() {
 }
 
 #[test]
+fn self_describing_numbers_keep_their_width() {
+    use serde_value::Value::*;
+    full_roundtrip(vec![
+        I8(-3),
+        I16(-3),
+        I32(-3),
+        I64(-3),
+        U8(7),
+        U16(7),
+        U32(7),
+        U64(7),
+        F32(0.1),
+        F64(0.1),
+    ]);
+}
+
+#[test]
 fn floats_canonicalize() {
     // Even whole-number floats: label is "3", parse -> 3.0_f64, Debug -> "3.0",
     // which matches the original's Debug.
