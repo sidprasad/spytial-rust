@@ -13,7 +13,7 @@ struct RBTree {
 #[attribute(field = "color")]
 #[orientation(selector="{x, y : RBNode | y in x.left.value}", directions=["left", "below"])]
 #[orientation(selector="{x, y : RBNode | y in x.right.value}", directions=["right", "below"])]
-#[hide_atom(selector = "Color + u32 + None")]
+#[hide_atom(selector = "Color + unit_variant + u32 + None")]
 #[atom_style(
     selector = "{x : RBNode | @:(x.color) = \"Red\"}",
     border_style(color = "red")

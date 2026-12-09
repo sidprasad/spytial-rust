@@ -755,3 +755,35 @@ fn a_selector_sees_the_union_of_same_named_records() {
         ]),
     ));
 }
+
+#[derive(Serialize, SpytialDecorators)]
+#[orientation(selector = "{x : Operation, y : Operand | y in (x.variant[u32]).arg}", directions = ["right"])]
+enum Operation {
+    Write { arg: Operand },
+}
+
+#[derive(Serialize, SpytialDecorators)]
+struct Operand {
+    value: bool,
+}
+
+#[test]
+fn enum_record_fields_are_reachable_through_the_variant_payload() {
+    if harness().is_none() {
+        return;
+    }
+    let op = Operation::Write {
+        arg: Operand { value: true },
+    };
+    let datum = export_json_instance(&op);
+    let root = nth_of_type(&datum, "Operation", 0);
+    let arg = nth_of_type(&datum, "Operand", 0);
+    assert_conforms(case(
+        "enum field selector",
+        &op,
+        json!([
+            {"query": format!("must.rightOf({root})"), "contains": [arg],
+             "because": "the orientation follows the variant payload to its named field"}
+        ]),
+    ));
+}

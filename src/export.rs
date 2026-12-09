@@ -70,6 +70,10 @@ fn nominal_type(name: &str) -> std::borrow::Cow<'_, str> {
                 | "unit_struct"
                 | "newtype_struct"
                 | "map"
+                | "unit_variant"
+                | "tuple_variant"
+                | "struct_variant"
+                | "newtype_variant"
         )
     {
         format!("rust${name}").into()
@@ -82,16 +86,9 @@ fn nominal_type(name: &str) -> std::borrow::Cow<'_, str> {
 ///
 /// Relations are keyed by source type and name, so a record's tuples normally
 /// agree on every position and the header is just the first tuple's types.
-/// The one way tuples still disagree is inside a single enum: its variants
-/// share one source type, so a tuple variant's ternary `idx` and a struct
-/// variant's binary field named `idx` land in the same record, as do a newtype
-/// variant's `variant_value` and a struct variant's field of that name. The
-/// header must describe all of them: positions on which every tuple agrees
-/// keep their concrete type, positions that vary widen to `"atom"`, the
-/// universal position type. When arities differ the common prefix is joined
-/// and the header keeps the longest arity seen, so every position that occurs
-/// in any tuple is described.
-///
+/// An enum's `variant` relation can target several payload types. Its
+/// header joins those target types while each tuple keeps its precise type.
+/// This also supports mixed arities in older instances.
 /// The join is commutative and associative, so the header is independent of
 /// the order in which tuples arrive.
 fn join_position_types(header: &mut Vec<String>, incoming: &[String]) {
@@ -264,7 +261,9 @@ pub(crate) struct JsonDataSerializer {
     exclude_type: Option<String>,
     /// Cache for value-semantic atoms. Serde identifies these by type and value,
     /// so repeated occurrences should refer to the same relational atom.
-    value_atoms: HashMap<(String, String), String>, // (type, serialized value) -> atom_id
+    value_atoms: HashMap<(String, String), String>,
+    /// Unit variants are singletons identified by enum, ordinal and serialized name.
+    unit_variants: HashMap<(String, u32, String), String>,
 }
 
 impl JsonDataSerializer {
@@ -278,6 +277,7 @@ impl JsonDataSerializer {
             visited_types: std::collections::HashSet::new(),
             exclude_type: None,
             value_atoms: HashMap::new(),
+            unit_variants: HashMap::new(),
         }
     }
 
@@ -308,6 +308,29 @@ impl JsonDataSerializer {
             label: label.to_string(),
         });
         id
+    }
+
+    /// The enum atom names the selected variant. Its ordinal and payload are
+    /// the other two positions of the variant relation.
+    fn emit_variant(
+        &mut self,
+        name: &str,
+        ordinal: u32,
+        variant: &str,
+        kind: &str,
+        label: &str,
+    ) -> (String, String) {
+        self.collect_decorators_for_type(name);
+        let enum_type = nominal_type(name);
+        let id = self.emit_atom(&enum_type, variant);
+        let index = self.get_or_create_value_atom("u32", &ordinal.to_string());
+        let payload = self.emit_atom(kind, label);
+        self.push_relation(
+            "variant",
+            vec![id.clone(), index, payload.clone()],
+            vec![&enum_type, "u32", kind],
+        );
+        (id, payload)
     }
 
     /// Get or create the atom for a value Serde exposes directly.
@@ -552,11 +575,16 @@ impl<'a> Serializer for &'a mut JsonDataSerializer {
     fn serialize_unit_variant(
         self,
         enum_name: &str,
-        _variant_index: u32,
+        variant_index: u32,
         variant: &str,
     ) -> Result<Self::Ok, Self::Error> {
-        self.collect_decorators_for_type(enum_name);
-        Ok(self.get_or_create_value_atom(&nominal_type(enum_name), variant))
+        let key = (enum_name.to_owned(), variant_index, variant.to_owned());
+        if let Some(id) = self.unit_variants.get(&key) {
+            return Ok(id.clone());
+        }
+        let (id, _) = self.emit_variant(enum_name, variant_index, variant, "unit_variant", "()");
+        self.unit_variants.insert(key, id.clone());
+        Ok(id)
     }
 
     fn serialize_newtype_struct<T: ?Sized + Serialize>(
@@ -578,18 +606,22 @@ impl<'a> Serializer for &'a mut JsonDataSerializer {
     fn serialize_newtype_variant<T: ?Sized + Serialize>(
         self,
         enum_name: &str,
-        _variant_index: u32,
+        variant_index: u32,
         variant: &str,
         value: &T,
     ) -> Result<Self::Ok, Self::Error> {
-        self.collect_decorators_for_type(enum_name);
-        let enum_type = nominal_type(enum_name);
-        let variant_id = self.emit_atom(&enum_type, variant);
+        let (variant_id, payload_id) = self.emit_variant(
+            enum_name,
+            variant_index,
+            variant,
+            "newtype_variant",
+            "value",
+        );
         let inner_id = value.serialize(&mut *self)?;
         self.push_relation(
             "variant_value",
-            vec![variant_id.clone(), inner_id],
-            vec![&enum_type, "atom"],
+            vec![payload_id, inner_id],
+            vec!["newtype_variant", "atom"],
         );
         Ok(variant_id)
     }
@@ -633,17 +665,16 @@ impl<'a> Serializer for &'a mut JsonDataSerializer {
     fn serialize_tuple_variant(
         self,
         enum_name: &str,
-        _variant_index: u32,
+        variant_index: u32,
         variant: &str,
         _len: usize,
     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
-        self.collect_decorators_for_type(enum_name);
-        let enum_type = nominal_type(enum_name);
-        let variant_id = self.emit_atom(&enum_type, variant);
+        let (variant_id, payload_id) =
+            self.emit_variant(enum_name, variant_index, variant, "tuple_variant", "tuple");
         Ok(TupleVariantSerializer {
             serializer: self,
             variant_id,
-            variant_type: enum_type.into_owned(),
+            payload_id,
             index: 0,
         })
     }
@@ -682,17 +713,21 @@ impl<'a> Serializer for &'a mut JsonDataSerializer {
     fn serialize_struct_variant(
         self,
         enum_name: &str,
-        _variant_index: u32,
+        variant_index: u32,
         variant: &str,
         _len: usize,
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
-        self.collect_decorators_for_type(enum_name);
-        let enum_type = nominal_type(enum_name);
-        let variant_id = self.emit_atom(&enum_type, variant);
+        let (variant_id, payload_id) = self.emit_variant(
+            enum_name,
+            variant_index,
+            variant,
+            "struct_variant",
+            "fields",
+        );
         Ok(StructVariantSerializer {
             serializer: self,
             variant_id,
-            variant_type: enum_type.into_owned(),
+            payload_id,
         })
     }
 }
@@ -788,7 +823,7 @@ impl<'a> SerializeTupleStruct for TupleStructSerializer<'a> {
 pub(crate) struct TupleVariantSerializer<'a> {
     serializer: &'a mut JsonDataSerializer,
     variant_id: String,
-    variant_type: String,
+    payload_id: String,
     index: usize,
 }
 
@@ -801,8 +836,8 @@ impl<'a> SerializeTupleVariant for TupleVariantSerializer<'a> {
         let index_id = self.index.serialize(&mut *self.serializer)?;
         self.serializer.push_relation(
             "idx",
-            vec![self.variant_id.clone(), index_id, field_id],
-            vec![&self.variant_type, "u64", "atom"],
+            vec![self.payload_id.clone(), index_id, field_id],
+            vec!["tuple_variant", "u64", "atom"],
         );
         self.index += 1;
         Ok(())
@@ -883,7 +918,7 @@ impl<'a> SerializeStruct for StructSerializer<'a> {
 pub(crate) struct StructVariantSerializer<'a> {
     serializer: &'a mut JsonDataSerializer,
     variant_id: String,
-    variant_type: String,
+    payload_id: String,
 }
 
 impl<'a> SerializeStructVariant for StructVariantSerializer<'a> {
@@ -899,8 +934,8 @@ impl<'a> SerializeStructVariant for StructVariantSerializer<'a> {
         // Enum struct variants also use field names as relations
         self.serializer.push_relation(
             key,
-            vec![self.variant_id.clone(), field_id],
-            vec![&self.variant_type, "atom"],
+            vec![self.payload_id.clone(), field_id],
+            vec!["struct_variant", "atom"],
         );
         Ok(())
     }
