@@ -81,6 +81,13 @@ enum Buffered {
     Prefixed(PrefixedMap),
 }
 
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "which", content = "data")]
+enum TaggedWide {
+    Signed(i128),
+    Unsigned(u128),
+}
+
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: 1024,
@@ -158,6 +165,18 @@ proptest! {
         for name in ["rust$map", "rust$rust$map"] {
             prop_assert!(datum.atoms.iter().any(|a| a.r#type == name));
         }
+        relabel_graph(&mut datum, salt);
+        check_reconstruction(&values, &datum)?;
+    }
+
+    #[test]
+    fn adjacent_tags_decode_wide_integers_in_either_relation_order(
+        i in any::<i128>(), u in any::<u128>(), salt in any::<u64>(),
+    ) {
+        let values = [TaggedWide::Signed(i), TaggedWide::Unsigned(u),
+                      TaggedWide::Signed(i128::MIN), TaggedWide::Unsigned(u128::MAX)];
+        let mut datum = try_export_json_instance(&values)?;
+        check_reconstruction(&values, &datum)?;
         relabel_graph(&mut datum, salt);
         check_reconstruction(&values, &datum)?;
     }
