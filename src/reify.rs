@@ -390,11 +390,18 @@ impl<'i, 'a, 'de> Deserializer<'de> for NodeDeserializer<'i, 'a> {
         let a = self.atom()?;
         match a.r#type.as_str() {
             "bool" => visitor.visit_bool(self.parse()?),
-            "i8" | "i16" | "i32" | "i64" => visitor.visit_i64(self.parse()?),
-            "i128" => visitor.visit_i128(self.parse()?),
-            "u8" | "u16" | "u32" | "u64" => visitor.visit_u64(self.parse()?),
-            "u128" => visitor.visit_u128(self.parse()?),
-            "f32" | "f64" => visitor.visit_f64(self.parse()?),
+            "i8" => self.deserialize_i8(visitor),
+            "i16" => self.deserialize_i16(visitor),
+            "i32" => self.deserialize_i32(visitor),
+            "i64" => self.deserialize_i64(visitor),
+            "i128" => self.deserialize_i128(visitor),
+            "u8" => self.deserialize_u8(visitor),
+            "u16" => self.deserialize_u16(visitor),
+            "u32" => self.deserialize_u32(visitor),
+            "u64" => self.deserialize_u64(visitor),
+            "u128" => self.deserialize_u128(visitor),
+            "f32" => self.deserialize_f32(visitor),
+            "f64" => self.deserialize_f64(visitor),
             "char" => self.deserialize_char(visitor),
             "string" => visitor.visit_str(a.label.as_str()),
             // Without this arm a byte array falls through to the user-named
