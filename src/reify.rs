@@ -741,9 +741,19 @@ fn parse_bytes_label(label: &str) -> Result<Vec<u8>, ReifyError> {
         .collect()
 }
 
-/// Deserializer that yields a fixed string — used for struct field names and
-/// enum variant names, which are relation names / atom labels, not atoms.
+/// A field has a name. An enum variant also has an ordinal for integer readers.
 struct IdentDeserializer<'a>(&'a str, Option<u32>);
+
+macro_rules! deserialize_ordinal {
+    ($($method:ident),+ $(,)?) => {
+        $(fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReifyError> {
+            match self.1 {
+                Some(index) => visitor.visit_u32(index),
+                None => self.deserialize_any(visitor),
+            }
+        })+
+    };
+}
 
 impl<'a, 'de> Deserializer<'de> for IdentDeserializer<'a> {
     type Error = ReifyError;
@@ -752,15 +762,23 @@ impl<'a, 'de> Deserializer<'de> for IdentDeserializer<'a> {
         visitor.visit_str(self.0)
     }
 
-    fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReifyError> {
-        match self.1 {
-            Some(index) => visitor.visit_u32(index),
-            None => self.deserialize_any(visitor),
-        }
-    }
+    // Supply the original u32 to Serde's integer visitors. Each visitor
+    // checks that the value fits its requested width and signedness.
+    deserialize_ordinal!(
+        deserialize_u8,
+        deserialize_u16,
+        deserialize_u32,
+        deserialize_u64,
+        deserialize_u128,
+        deserialize_i8,
+        deserialize_i16,
+        deserialize_i32,
+        deserialize_i64,
+        deserialize_i128,
+    );
 
     serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u64 u128 f32 f64 char str string
+        bool f32 f64 char str string
         bytes byte_buf option unit unit_struct newtype_struct seq tuple
         tuple_struct map struct enum identifier ignored_any
     }
