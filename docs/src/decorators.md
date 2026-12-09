@@ -86,11 +86,11 @@ keys, and the `None` sentinels are already implied by node color, labels,
 and absent edges. Drop them from the canvas.
 
 ```rust
-#[hide_atom(selector = "Color + u32 + None")]
+#[hide_atom(selector = "Color + unit_variant + u32 + None")]
 ```
 
-`Color + u32 + None` is a set expression: match any atom whose type is
-`Color`, `u32`, or the literal `None`. Each rule refined an existing
+`Color + unit_variant + u32 + None` is a set expression: match any atom whose type is
+`Color`, `unit_variant`, `u32`, or `None`. Each rule refined an existing
 structure rather than imposing an external aesthetic.
 
 ## Attribute reference

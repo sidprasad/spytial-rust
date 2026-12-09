@@ -255,8 +255,8 @@ fn colliding_relation_names_round_trip() {
     // tuples by source atom and relation name, so round-trips must be
     // unaffected — including a field named like a built-in relation of
     // different arity (`idx`), which now gets its own record beside
-    // `sequence.idx`, and an enum whose variants share the enum as source
-    // type, which is the one place a record still mixes arities.
+    // `sequence.idx`. Variant fields live on payload atoms. A user field may
+    // have the same name as a built-in relation.
 
     #[derive(Serialize, Deserialize, Debug, PartialEq)]
     struct Person {
@@ -453,4 +453,91 @@ fn user_type_names_cannot_alias_the_formats_atom_types() {
         assert!(datum.atoms.iter().any(|a| a.r#type == ty));
     }
     full_roundtrip(values);
+}
+
+#[test]
+fn enum_payloads_round_trip_through_a_buffering_visitor() {
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    enum E {
+        E,
+        EmptyTuple(),
+        EmptyRecord {},
+        Newtype(bool),
+        Record { variant_value: bool },
+    }
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Buffered {
+        Event(E),
+    }
+
+    for (value, kind, ordinal) in [
+        (E::E, "unit_variant", 0),
+        (E::EmptyTuple(), "tuple_variant", 1),
+        (E::EmptyRecord {}, "struct_variant", 2),
+        (E::Newtype(true), "newtype_variant", 3),
+        (
+            E::Record {
+                variant_value: true,
+            },
+            "struct_variant",
+            4,
+        ),
+    ] {
+        let value = Buffered::Event(value);
+        let datum = export_json_instance(&value);
+        let relation = datum
+            .relations
+            .iter()
+            .find(|r| r.id == "E.variant")
+            .unwrap();
+        let tuple = &relation.tuples[0];
+        assert_eq!(tuple.types, ["E", "u32", kind]);
+        let index = datum.atoms.iter().find(|a| a.id == tuple.atoms[1]).unwrap();
+        assert_eq!(index.label, ordinal.to_string());
+        full_roundtrip(value);
+    }
+}
+
+#[test]
+fn an_enum_requires_a_variant_relation() {
+    #[derive(Deserialize)]
+    enum Tag {
+        V,
+    }
+    #[derive(Serialize)]
+    struct V {}
+    assert!(from_datum::<Tag>(&export_json_instance(&V {})).is_err());
+}
+
+#[test]
+fn a_numeric_enum_reader_recovers_the_serde_ordinal() {
+    use serde::de::{EnumAccess, VariantAccess, Visitor};
+    use std::fmt;
+
+    #[derive(Debug, PartialEq)]
+    struct WireCode(u32);
+    impl Serialize for WireCode {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            s.serialize_unit_variant("WireCode", self.0, "item")
+        }
+    }
+    impl<'de> Deserialize<'de> for WireCode {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct CodeVisitor;
+            impl<'de> Visitor<'de> for CodeVisitor {
+                type Value = WireCode;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("an enum with a numeric variant identifier")
+                }
+                fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<WireCode, A::Error> {
+                    let (code, variant) = data.variant::<u32>()?;
+                    variant.unit_variant()?;
+                    Ok(WireCode(code))
+                }
+            }
+            d.deserialize_enum("WireCode", &[], CodeVisitor)
+        }
+    }
+    full_roundtrip(vec![WireCode(7), WireCode(11), WireCode(7)]);
 }

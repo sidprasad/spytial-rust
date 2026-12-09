@@ -111,16 +111,25 @@ the target type `T`; the graph alone does not specify a Rust type.
 | `option` | `None` is one shared atom. Each `Some(x)` has a fresh `Some` atom and a binary `value(wrapper, x)` tuple. | Follow one `value` relation per `Some`. A bare child cannot establish that an option was present. |
 | `unit` | One `unit` atom labeled `()`. | Visit unit. |
 | `unit_struct` | One `unit_struct` atom labeled with the struct name. | Visit unit for the requested struct type. |
-| `unit_variant` | One atom whose type is the enum name and whose label is the variant name. | Select the variant from the label; it has no payload. |
+| `unit_variant` | One enum atom and a unit-variant payload with no fields. | Select the variant by name. |
 | `newtype_struct` | One `newtype_struct` atom labeled with its name, plus `value(wrapper, inner)`. | Follow `value` and deserialize the inner value. |
-| `newtype_variant` | One enum-type atom labeled with the variant name, plus `variant_value(variant, inner)`. | Select the variant and follow `variant_value`. |
+| `newtype_variant` | One enum atom and a newtype-variant payload with `variant_value(payload, child)`. | Read the child through the payload. |
 | `seq` | One `sequence` atom and `idx(sequence, position, element)` for each element. | Sort by the integer position and visit elements in order. |
 | `tuple` | One `tuple` atom and one `idx` tuple per element. | Read positional elements in order. |
 | `tuple_struct` | One `tuple_struct` atom labeled with its name and one `idx` tuple per field. | Read positional fields in order for the requested type. |
-| `tuple_variant` | One enum-type atom labeled with the variant name and one `idx` tuple per field. | Select the variant, then read positional fields in order. |
+| `tuple_variant` | One enum atom and a tuple-variant payload with one `idx(payload, position, child)` per field. | Read the positional fields in order, including the empty tuple. |
 | `map` | One `map` atom and `map_entry(map, key, value)` for each entry. Keys and values are both atoms and may themselves be containers. | Visit the key and value of each entry. |
 | `struct` | One atom whose type and label are the struct name; each serialized field `f` adds `f(struct, value)`. | Supply relation names as field names to the requested struct's `Deserialize` implementation. |
-| `struct_variant` | One enum-type atom labeled with the variant name; each serialized field `f` adds `f(variant, value)`. | Select the variant, then supply its field relations. |
+| `struct_variant` | One enum atom and a struct-variant payload with one `f(payload, child)` per named field. | Read the named fields, including the empty record. |
+
+In all four enum rows the outer atom has the serialized enum type and variant
+label. A ternary `variant(enum, ordinal, payload)` links it to the `u32`
+ordinal supplied by Serde and a payload atom of the corresponding variant
+kind. That ordinal is the Serde variant index. Rust can separately assign an
+explicit discriminant. For example, `E::V()` carries a `tuple_variant` with
+no positions, while `E::V {}` carries a `struct_variant` with no fields.
+A selector for field `w` of a struct variant now traverses
+`(x.variant[u32]).w`; the field used to live directly on `x`.
 
 An optional tree child is reached as `x.left.value`. With older exports,
 `x.left` reached a present child directly. A missing child is still reached
@@ -174,16 +183,13 @@ inverse to each other.
   change the value and its `Debug` output. `skip_serializing_if` can round trip
   when the omitted value is recoverable through a matching default. A custom
   lossy `Serialize` implementation has the same general limit.
-- **Some Serde representations need self-description.** `flatten`, `untagged`,
-  and internally or adjacently tagged enums can call `deserialize_any` before
-  the target shape is known. Reification then infers a shape from the atom type,
-  label, and outgoing relations. In this path, a unit variant whose name equals its enum name,
-  and a one-field struct variant whose only field is `variant_value` are
-  ambiguous. The last shape is indistinguishable from a newtype variant in
-  the exported instance. A zero-field struct variant or zero-element tuple
-  variant has no outgoing relation and is indistinguishable from a unit
-  variant. These empty variants fail when reached through `deserialize_any`,
-  for example inside an untagged enum.
+- **Buffered deserialization.** Flattened fields and tagged or untagged
+  enums can ask the reader to describe a value before its Rust type is
+  known. The explicit variant relation supplies the payload shape even for
+  an empty variant, a variant with the same name as its enum, or a record
+  whose only field is named `variant_value`. A typed enum read requires
+  this relation.
+
 - **Labels serve as data for scalar reconstruction.** Byte arrays are stored
   as decimal-list labels and parsed back. Floats are keyed by bits during
   export, but reification parses their labels. It does not preserve a NaN's

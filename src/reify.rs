@@ -279,6 +279,16 @@ impl<'i, 'a> NodeDeserializer<'i, 'a> {
         })
     }
 
+    /// Only an enum emits a ternary `variant` tuple. A user field of the
+    /// same name is binary.
+    fn variant_parts(&self) -> Option<(&'a str, &'a str)> {
+        let tuples = self.index.out.get(self.atom_id)?.get("variant")?;
+        let [_, ordinal, payload] = tuples.first()?.atoms.as_slice() else {
+            return None;
+        };
+        Some((ordinal, payload))
+    }
+
     /// The user-named-atom half of [`Deserializer::deserialize_any`]: an atom
     /// whose `type` is a struct or enum name rather than one of export's
     /// built-ins.
@@ -292,51 +302,21 @@ impl<'i, 'a> NodeDeserializer<'i, 'a> {
     ) -> Result<V::Value, ReifyError> {
         let a = self.atom()?;
 
-        // Ask the label first. Export writes a struct's own type name as its
-        // label and an externally tagged variant's *variant* name as its own,
-        // so this is what separates `Shape::Rect { w }` from a plain struct —
-        // both are just a bag of named fields. It has to come before any test
-        // on relation names, because a struct is free to have a field called
-        // `idx` or `variant_value`, which would otherwise read as an enum
-        // variant's payload rather than as the field it is.
-        let nominal_name = a.r#type.strip_prefix("rust$").unwrap_or(&a.r#type);
-        if a.label == nominal_name {
+        let Some((_, payload_id)) = self.variant_parts() else {
             return self.deserialize_struct("", &[], visitor);
-        }
-
-        let label = a.label.as_str();
-        let Some(relations) = self.index.out.get(self.atom_id) else {
-            // No outgoing relations: usually a unit variant, which
-            // self-describing formats write as the bare variant name. An
-            // empty struct or tuple variant has the same exported shape and
-            // cannot be reconstructed through deserialize_any.
-            return visitor.visit_str(label);
         };
-
-        // A tuple variant's `idx` tuples are ternary — (variant, position,
-        // element). A struct variant with a field *named* `idx` emits binary
-        // ones, so arity tells the two apart rather than the name alone.
-        let is_tuple_variant = relations
-            .get("idx")
-            .is_some_and(|tuples| tuples.iter().any(|t| t.atoms.len() >= 3));
-        if is_tuple_variant {
-            let payload = VariantPayload::Tuple(self.index, self.atom_id);
-            return visitor.visit_map(OneEntry::new(label, payload));
-        }
-
-        // A newtype variant carries `variant_value` and nothing else. A struct
-        // variant with a single field of that exact name is written the same
-        // way and is read as a newtype variant; that pathology is documented on
-        // `deserialize_any` alongside `enum E { E }`. One further field is
-        // enough to tell them apart, so the ambiguity is as narrow as it looks.
-        if relations.len() == 1 && relations.contains_key("variant_value") {
-            let inner = self.index.single_target(self.atom_id, "variant_value")?;
-            let payload = VariantPayload::Newtype(self.child(inner));
-            return visitor.visit_map(OneEntry::new(label, payload));
-        }
-
-        let payload = VariantPayload::Struct(self.index, self.atom_id);
-        visitor.visit_map(OneEntry::new(label, payload))
+        let payload = self.child(payload_id);
+        let contents = match payload.atom()?.r#type.as_str() {
+            "unit_variant" => return visitor.visit_str(&a.label),
+            "newtype_variant" => {
+                let inner = self.index.single_target(payload_id, "variant_value")?;
+                VariantPayload::Newtype(self.child(inner))
+            }
+            "tuple_variant" => VariantPayload::Tuple(self.index, payload_id),
+            "struct_variant" => VariantPayload::Struct(self.index, payload_id),
+            kind => return Err(ReifyError::msg(format!("unknown enum payload type {kind}"))),
+        };
+        visitor.visit_map(OneEntry::new(&a.label, contents))
     }
 }
 
@@ -359,29 +339,8 @@ impl<'i, 'a, 'de> Deserializer<'de> for NodeDeserializer<'i, 'a> {
     /// type: `#[serde(flatten)]`, `#[serde(untagged)]`, and internally or
     /// adjacently tagged enums. All three ask the format to describe itself.
     ///
-    /// Built-in atom types answer directly — `"map"`, `"sequence"`, `"i32"` and
-    /// the rest say what they are. A user-named atom is a struct or an enum
-    /// variant, and those are told apart by `label`: export writes the type's
-    /// own name as the label of a struct, and the *variant's* name as the label
-    /// of an externally tagged variant.
-    ///
-    /// Several shapes defeat that, all of them pathological and all of them
-    /// documented rather than guessed at:
-    ///
-    /// * `enum E { E }` — a variant named after its own enum, which reads back
-    ///   as a struct.
-    /// * `enum E { V { variant_value: T } }` — an externally tagged struct
-    ///   variant whose only field is named `variant_value`, which is written
-    ///   exactly like the newtype variant `E::V(T)` and reads back as one. A
-    ///   second field is enough to separate them.
-    /// * A zero-field struct variant or zero-element tuple variant — it has
-    ///   no outgoing relation, just like a unit variant, and reads back as a
-    ///   bare variant name in this self-describing path.
-    ///
-    /// A struct field named `idx` is binary where a
-    /// tuple variant's `idx` is ternary, and a field named `map_entry` or
-    /// `value` only ever competes with a built-in atom type, never with a
-    /// user-named one.
+    /// Built-in atom types select the matching visitor. Named atoms are
+    /// enums if they have a ternary variant relation, and structs otherwise.
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReifyError> {
         let a = self.atom()?;
         match a.r#type.as_str() {
@@ -553,9 +512,14 @@ impl<'i, 'a, 'de> Deserializer<'de> for NodeDeserializer<'i, 'a> {
         visitor: V,
     ) -> Result<V::Value, ReifyError> {
         let a = self.atom()?;
+        let (index, atom_id) = self
+            .variant_parts()
+            .ok_or_else(|| ReifyError::msg("expected a variant relation for an enum"))?;
+        let ordinal = self.child(index).parse::<u32>()?;
         visitor.visit_enum(EnumWalker {
             index: self.index,
-            atom_id: self.atom_id,
+            atom_id,
+            ordinal,
             variant: a.label.as_str(),
         })
     }
@@ -657,7 +621,7 @@ impl<'i, 'a, 'de> MapAccess<'de> for StructWalker<'i, 'a> {
             return Ok(None);
         }
         let (name, _) = self.fields[self.pos];
-        seed.deserialize(IdentDeserializer(name)).map(Some)
+        seed.deserialize(IdentDeserializer(name, None)).map(Some)
     }
 
     fn next_value_seed<Vv: DeserializeSeed<'de>>(
@@ -677,6 +641,7 @@ struct EnumWalker<'i, 'a> {
     index: &'i Index<'a>,
     atom_id: &'a str,
     variant: &'a str,
+    ordinal: u32,
 }
 
 impl<'i, 'a, 'de> EnumAccess<'de> for EnumWalker<'i, 'a> {
@@ -687,7 +652,7 @@ impl<'i, 'a, 'de> EnumAccess<'de> for EnumWalker<'i, 'a> {
         self,
         seed: V,
     ) -> Result<(V::Value, Self::Variant), ReifyError> {
-        let value = seed.deserialize(IdentDeserializer(self.variant))?;
+        let value = seed.deserialize(IdentDeserializer(self.variant, Some(self.ordinal)))?;
         Ok((
             value,
             VariantWalker {
@@ -770,7 +735,7 @@ fn parse_bytes_label(label: &str) -> Result<Vec<u8>, ReifyError> {
 
 /// Deserializer that yields a fixed string — used for struct field names and
 /// enum variant names, which are relation names / atom labels, not atoms.
-struct IdentDeserializer<'a>(&'a str);
+struct IdentDeserializer<'a>(&'a str, Option<u32>);
 
 impl<'a, 'de> Deserializer<'de> for IdentDeserializer<'a> {
     type Error = ReifyError;
@@ -779,8 +744,15 @@ impl<'a, 'de> Deserializer<'de> for IdentDeserializer<'a> {
         visitor.visit_str(self.0)
     }
 
+    fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReifyError> {
+        match self.1 {
+            Some(index) => visitor.visit_u32(index),
+            None => self.deserialize_any(visitor),
+        }
+    }
+
     serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bool i8 i16 i32 i64 i128 u8 u16 u64 u128 f32 f64 char str string
         bytes byte_buf option unit unit_struct newtype_struct seq tuple
         tuple_struct map struct enum identifier ignored_any
     }
@@ -850,7 +822,7 @@ impl<'i, 'a, 'de> MapAccess<'de> for OneEntry<'i, 'a> {
         seed: K,
     ) -> Result<Option<K::Value>, ReifyError> {
         match self.key.take() {
-            Some(k) => seed.deserialize(IdentDeserializer(k)).map(Some),
+            Some(k) => seed.deserialize(IdentDeserializer(k, None)).map(Some),
             None => Ok(None),
         }
     }
